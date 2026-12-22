@@ -149,6 +149,12 @@ input, textarea { font: inherit; color: var(--text); }
 .phone-text { flex: 1; min-width: 200px; display: flex; gap: 6px; }
 .phone-text input { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 14px; outline: none; }
 .phone-text input:focus { border-color: var(--accent); }
+/* 휴대폰으로 PC 보기·조종 (이슈 #44, #62) */
+.remote-zoom + .remote-ctl, .remote-profile + .remote-zoom { margin-left: 6px; }
+.remote-stage.zoom { overflow: auto; place-items: start; -webkit-overflow-scrolling: touch; }
+.remote-stage.zoom canvas { max-width: none; max-height: none; width: auto; height: auto; }
+.remote-stage canvas.ctl { touch-action: none; } /* 조종 중에는 브라우저 확대·스크롤 대신 터치를 PC 로 보낸다 */
+.touch-hint { margin: 0; width: 100%; font-size: 12px; color: var(--muted); }
 .remote-ctl:disabled { opacity: .5; cursor: not-allowed; }
 .remote-ctl.on { background: #b3125a; border-color: #b3125a; color: #fff; }
 .remote-stage canvas:focus { outline: none; }
