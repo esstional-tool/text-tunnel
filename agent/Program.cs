@@ -50,6 +50,13 @@ static class Native
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [DllImport("msvcrt.dll", CallingConvention = CallingConvention.Cdecl)] public static extern int memcmp(IntPtr a, IntPtr b, UIntPtr count);
     [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")] public static extern void CopyMemory(IntPtr dst, IntPtr src, UIntPtr count);
+
+    // 글자를 키 코드 없이 유니코드로 바로 넣는다 (한글도 입력기 없이 들어간다) — 이슈 #62, 휴대폰 키보드 줄
+    [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Explicit)] public struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+    [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public InputUnion u; }
+    [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint count, INPUT[] inputs, int size);
 }
 
 static class Json
@@ -330,6 +337,20 @@ static class Inject
     static void Cur(int x, int y) { if (Sink != null) Rec("move " + x + " " + y); else Native.SetCursorPos(x, y); }
     static void Mouse(uint flags, int data) { if (Sink != null) Rec("mouse " + flags + " " + data); else Native.mouse_event(flags, 0, 0, data, UIntPtr.Zero); }
     static void Key(int vk, uint flags) { if (Sink != null) Rec("key " + vk + " " + flags); else Native.keybd_event((byte)vk, (byte)Native.MapVirtualKey((uint)vk, 0), flags, UIntPtr.Zero); }
+    // 글자 묶음을 한 글자씩 유니코드 키로 누르고 뗀다. 줄바꿈은 Enter 키로 (이슈 #62)
+    static void Text(string s)
+    {
+        if (Sink != null) { Rec("text " + s); return; }
+        foreach (char ch in s)
+        {
+            if (ch == '\r') continue;
+            if (ch == '\n') { Key(0x0D, 0); Key(0x0D, 2); continue; }
+            Native.INPUT[] io = new Native.INPUT[2];
+            io[0].type = 1; io[0].u.ki.wScan = ch; io[0].u.ki.dwFlags = 0x0004;          // KEYEVENTF_UNICODE
+            io[1].type = 1; io[1].u.ki.wScan = ch; io[1].u.ki.dwFlags = 0x0004 | 0x0002; // + KEYEVENTF_KEYUP
+            Native.SendInput(2, io, Marshal.SizeOf(typeof(Native.INPUT)));
+        }
+    }
     static readonly Dictionary<int, bool> keysDown = new Dictionary<int, bool>(); // 키 -> 확장 키 여부 (뗄 때 같은 플래그가 필요)
     static readonly HashSet<int> buttonsDown = new HashSet<int>();
     static readonly uint[] Down = { 0x0002, 0x0008, 0x0020 }, Up = { 0x0004, 0x0010, 0x0040 }; // 왼쪽·오른쪽·가운데
@@ -378,6 +399,11 @@ static class Inject
             bool down = Convert.ToInt32(e["d"]) != 0, ext = Convert.ToInt32(e["e"]) != 0;
             if (down) keysDown[vk] = ext; else keysDown.Remove(vk);
             Key(vk, (ext ? 1u : 0u) | (down ? 0u : 2u));
+        }
+        else if (t == "s")
+        {
+            string text = e["s"] as string;
+            if (!string.IsNullOrEmpty(text)) Text(text.Length > 200 ? text.Substring(0, 200) : text);
         }
         else if (t == "r") ReleaseAll();
     }

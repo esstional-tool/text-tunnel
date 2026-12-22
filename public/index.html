@@ -96,6 +96,7 @@
         <span class="status"><span id="remoteDot" class="dot"></span><span id="remoteStatus">연결 중…</span></span>
       </div>
       <select id="remoteProfile" class="remote-profile" aria-label="화질·속도" hidden><option value="auto">자동</option><option value="quality">화질 우선</option><option value="speed">속도 우선</option></select>
+      <button id="remoteZoom" class="remote-ctl remote-zoom" type="button" hidden>확대</button>
       <button id="remoteCtl" class="remote-ctl" type="button" hidden>조종 켜기</button>
     </header>
     <!-- 폰 원격 조종 도구줄 (이슈 #46): 에이전트가 폰(android)이고 조종이 켜졌을 때만 -->
@@ -110,6 +111,20 @@
         <input id="phoneText" type="text" maxlength="200" placeholder="폰에 글자 보내기 (한글 가능)" aria-label="폰에 글자 보내기">
         <button type="submit">보내기</button>
       </form>
+    </div>
+    <!-- 휴대폰으로 PC 를 조종할 때의 키보드 줄 (이슈 #62): 보는 쪽이 휴대폰이고 상대가 PC 이며 조종이 켜졌을 때만 -->
+    <div id="remoteKeyBar" class="phone-bar" hidden>
+      <form id="pcTextForm" class="phone-text" autocomplete="off">
+        <input id="pcText" type="text" maxlength="200" placeholder="PC 에 글자 보내기 (한글 가능)" aria-label="PC 에 글자 보내기" enterkeyhint="send">
+        <button type="submit">보내기</button>
+      </form>
+      <div class="phone-nav" role="group" aria-label="PC 키">
+        <button type="button" data-key="13">Enter</button>
+        <button type="button" data-key="8">⌫</button>
+        <button type="button" data-key="27">Esc</button>
+        <button type="button" data-key="9">Tab</button>
+      </div>
+      <p class="touch-hint">탭 = 클릭 · 길게 = 우클릭 · 끌기 = 드래그 · 두 손가락 = 스크롤</p>
     </div>
     <div class="remote-stage">
       <canvas id="remoteCanvas" width="16" height="9" tabindex="0" aria-label="원격 화면 (조종을 켜면 여기에서 마우스·키보드가 전달돼요)"></canvas>

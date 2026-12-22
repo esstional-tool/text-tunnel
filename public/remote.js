@@ -73,7 +73,7 @@
   }
   function onAuth(m) {
     if (m.ok) {
-      R.authed = true; R.pin = R.tryPin; updateCtlButton(); if ($r('remoteProfile').value !== 'auto') sendProfile(); // 기본값(자동)이면 보내지 않음 — 다른 보는 사람이 고른 프로필을 덮어쓰지 않게 // 연결이 끊겼다 돌아올 때 자동으로 다시 넣기 위해
+      R.authed = true; R.pin = R.tryPin; updateCtlButton(); keepAwake(true); if ($r('remoteProfile').value !== 'auto') sendProfile(); // 기본값(자동)이면 보내지 않음 — 다른 보는 사람이 고른 프로필을 덮어쓰지 않게 // 연결이 끊겼다 돌아올 때 자동으로 다시 넣기 위해
       $r('pinForm').hidden = true; $r('pinInput').value = '';
       setStatus(`${R.name || '노트북'} 화면을 받는 중…`, 'on');
       return;
@@ -87,6 +87,26 @@
     if (m.code === 'wrong') return askPin(`PIN 이 맞지 않아요 (남은 횟수 ${m.left}번)`);
     askPin(m.error || '확인하지 못했어요');
   }
+
+  // ── 휴대폰 보기 (이슈 #44) ───────────────────────────────
+  // 확대: 화면을 원본 크기(1:1)로 키우고 밀어서 이동 / 맞춤: 폭에 맞춰 전체 보기
+  function setZoom(on) {
+    const st = document.querySelector('.remote-stage');
+    st.classList.toggle('zoom', on);
+    $r('remoteZoom').textContent = on ? '맞춤' : '확대';
+    st.scrollLeft = 0; st.scrollTop = 0;
+  }
+  // 보는 동안 휴대폰 화면이 꺼지지 않게 (Screen Wake Lock — 지원하지 않거나 거절되면 조용히 건너뜀)
+  let wake = null;
+  async function keepAwake(on) {
+    try {
+      if (!on) { await wake?.release(); wake = null; return; }
+      if (wake || !navigator.wakeLock || document.hidden) return;
+      wake = await navigator.wakeLock.request('screen');
+      wake.addEventListener?.('release', () => { wake = null; });
+    } catch { wake = null; }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && R.authed && !$r('remoteScreen').hidden) keepAwake(true); }); // 다른 앱에 갔다 오면 다시 요청
 
   // ── 화질·속도 (이슈 #25) ───────────────────────────────
   // 프로필(자동/화질 우선/속도 우선)은 원격 PC 의 에이전트가 허용 범위 안에서 따른다. 아래 줄에는 에이전트가 알려 준 현재 상태가 보인다
@@ -159,6 +179,9 @@
     $r('remoteProfile').hidden = !R.authed;
     b.hidden = !R.authed;
     $r('remotePhoneBar').hidden = !(R.authed && R.ctl && R.platform === 'android'); // 폰 도구줄 (이슈 #46)
+    $r('remoteKeyBar').hidden = !(R.authed && R.ctl && R.platform !== 'android' && IS_MOBILE); // 휴대폰으로 PC 조종할 때 키보드 줄 (이슈 #62)
+    $r('remoteZoom').hidden = !R.authed;
+    $r('remoteCanvas').classList.toggle('ctl', !!R.ctl);
     b.disabled = !R.ctlAllowed;
     b.classList.toggle('on', R.ctl);
     b.textContent = R.ctl ? '조종 끄기' : (R.ctlAllowed ? '조종 켜기' : '조종 불가');
@@ -201,6 +224,63 @@
     for (const b of $r('remotePhoneBar').querySelectorAll('[data-nav]')) b.onclick = () => queue({ t: 'n', a: b.dataset.nav }); // 폰 뒤로·홈·최근·알림
     $r('phoneTextForm').onsubmit = (e) => { e.preventDefault(); const v = $r('phoneText').value; if (v) { queue({ t: 's', s: v }); $r('phoneText').value = ''; } }; // 한글 등 글자를 통째로
     $r('remoteProfile').onchange = sendProfile;
+    $r('remoteZoom').onclick = () => setZoom(!document.querySelector('.remote-stage').classList.contains('zoom'));
+
+    // ── 휴대폰 터치로 PC 조종 (이슈 #62) ──
+    // 탭 = 왼쪽 클릭, 길게(0.5초) = 오른쪽 클릭, 한 손가락 끌기 = 드래그, 두 손가락 = 스크롤 (확대 중에는 화면 이동)
+    const T = { p: null, sx: 0, sy: 0, moved: false, long: false, drag: false, timer: 0, two: null };
+    const LONG_MS = 500, SLOP = 10;
+    const mid = (ts) => ({ x: (ts[0].clientX + ts[1].clientX) / 2, y: (ts[0].clientY + ts[1].clientY) / 2 });
+    const click = (p, b) => { queue({ t: 'm', x: p.x, y: p.y }); queue({ t: 'd', x: p.x, y: p.y, b }); queue({ t: 'u', x: p.x, y: p.y, b }); };
+    function touchReset() {
+      clearTimeout(T.timer);
+      if (T.drag) { const p = R.lastPos || T.p; queue({ t: 'u', x: p.x, y: p.y, b: 0 }); } // 끌던 버튼을 뗀다
+      T.p = null; T.moved = T.long = T.drag = false;
+    }
+    c.addEventListener('touchstart', (e) => {
+      if (!R.ctl) return;
+      e.preventDefault();
+      if (e.touches.length >= 2) { touchReset(); T.two = mid(e.touches); return; }
+      const t = e.touches[0];
+      T.p = ratio(t); T.sx = t.clientX; T.sy = t.clientY; T.moved = T.long = T.drag = false;
+      clearTimeout(T.timer);
+      T.timer = setTimeout(() => {
+        if (!T.p || T.moved) return;
+        T.long = true; click(T.p, 2); // 길게 누르기 = 오른쪽 클릭
+        navigator.vibrate?.(20);
+      }, LONG_MS);
+    }, { passive: false });
+    c.addEventListener('touchmove', (e) => {
+      if (!R.ctl) return;
+      e.preventDefault();
+      if (T.two && e.touches.length >= 2) {
+        const m = mid(e.touches), dx = m.x - T.two.x, dy = m.y - T.two.y; T.two = m;
+        const st = document.querySelector('.remote-stage');
+        if (st.classList.contains('zoom')) { st.scrollLeft -= dx; st.scrollTop -= dy; } // 확대 중: 화면 이동
+        else if (dx || dy) queue({ t: 'w', dx: Math.round(-dx * 3), dy: Math.round(-dy * 3) }); // 원격 스크롤 (손가락을 올리면 아래로)
+        return;
+      }
+      if (!T.p || T.long) return;
+      const t = e.touches[0];
+      if (!T.moved && Math.hypot(t.clientX - T.sx, t.clientY - T.sy) < SLOP) return;
+      T.moved = true; clearTimeout(T.timer);
+      if (!T.drag) { T.drag = true; queue({ t: 'm', x: T.p.x, y: T.p.y }); queue({ t: 'd', x: T.p.x, y: T.p.y, b: 0 }); }
+      const p = ratio(t); R.lastPos = p; queue({ t: 'm', x: p.x, y: p.y });
+    }, { passive: false });
+    const touchEnd = (e) => {
+      if (!R.ctl) return;
+      e.preventDefault();
+      if (T.two) { if (e.touches.length === 0) T.two = null; return; }
+      clearTimeout(T.timer);
+      if (e.type === 'touchend' && T.p && !T.long && !T.drag) click(T.p, 0); // 탭 = 왼쪽 클릭
+      touchReset();
+    };
+    c.addEventListener('touchend', touchEnd, { passive: false });
+    c.addEventListener('touchcancel', touchEnd, { passive: false });
+
+    // 키보드 줄: 글자는 통째로(한글 가능), 특수 키는 누름·뗌으로
+    $r('pcTextForm').onsubmit = (e) => { e.preventDefault(); const v = $r('pcText').value; if (v) { queue({ t: 's', s: v }); $r('pcText').value = ''; } };
+    for (const b of $r('remoteKeyBar').querySelectorAll('[data-key]')) b.onclick = () => { const vk = Number(b.dataset.key); queue({ t: 'k', vk, d: 1, e: 0 }); queue({ t: 'k', vk, d: 0, e: 0 }); };
   }
 
   // 바뀐 부분 가져오기 (이슈 #24): "내가 마지막으로 그린 번호(since)" 이후의 조각들을 한 번에 받아 캔버스에 순서대로 덧그린다.
@@ -262,7 +342,7 @@
     if (R.token) { navigator.sendBeacon?.(`/api/remote/leave?token=${encodeURIComponent(R.token)}`); R.token = null; }
     R.again = false; R.stats = []; R.authed = false;
   }
-  function back() { releaseAll(); setControlState(false, false); close(); R.pin = null; $r('pinForm').hidden = true; $r('pinInput').value = ''; clearCanvas(); enterChat(); }
+  function back() { keepAwake(false); setZoom(false); releaseAll(); setControlState(false, false); close(); R.pin = null; $r('pinForm').hidden = true; $r('pinInput').value = ''; clearCanvas(); enterChat(); }
 
   // ── 이 PC 원격 허용 켜기 안내 (이슈 #30) ───────────────────────
   // 에이전트가 켜져 있는지 실시간으로 보여 주고(보는 사람으로 입장해 'agent' 알림만 받음), 연결 코드를 만들어 실행 명령으로 보여 준다
@@ -370,7 +450,7 @@
   $r('mPhone').onclick = openPhone;
   $r('mPcMenu').onclick = () => { closeSheets(); $r('pcMenu').hidden = false; };
   $r('mPcClose').onclick = closeSheets;
-  $r('mPcMenu').hidden = IS_MOBILE; // PC 쪽 항목(허용 켜기·화면 보기)은 PC 에서만
+  // 휴대폰에서도 PC 원격 연결 메뉴가 보인다 (이슈 #44·#62): 원격 화면 보기·조종은 휴대폰도 되고, 이 PC 원격 허용 켜기는 PC 에서만
   $r('phoneBack').onclick = () => { phoneClose(); enterChat(); };
   addEventListener('pagehide', phoneClose);
   SCREENS.push('hostScreen');
@@ -382,7 +462,6 @@
   addEventListener('pagehide', hostClose);
 
   $r('mRemote').onclick = openRemote;
-  $r('mRemote').hidden = IS_MOBILE; // 1단계는 PC 에서 보는 용도
   $r('remoteBack').onclick = back;
   wireInput();
   $r('pinForm').onsubmit = (e) => { e.preventDefault(); const p = $r('pinInput').value.trim(); if (p) submitPin(p); };
